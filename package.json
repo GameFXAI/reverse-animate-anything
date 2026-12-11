@@ -1,0 +1,16 @@
+{
+  "name": "reverse-animate-anything",
+  "version": "1.0.0",
+  "description": "Retarget animations from any rigged 3D character or creature onto arbitrary AI-generated 3D models: humanoid preset detection, custom skeleton reconstruction, foot IK, quantitative benchmarks, and lossless GLB export.",
+  "type": "module",
+  "scripts": {
+    "transfer-dragon-rig": "node tools/transfer_dragon_rig.mjs",
+    "benchmark:dragon": "node tools/dragon_benchmark.mjs",
+    "benchmark:humanoid": "node tools/retarget_benchmark.mjs",
+    "verify:humanoid": "node tools/retarget_verify.mjs"
+  },
+  "dependencies": {
+    "three": "0.186.1"
+  },
+  "license": "MIT"
+}
