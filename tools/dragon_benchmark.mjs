@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as THREE from 'three';
 import { DragonRetargeter } from '../src/retarget/dragon_retarget.js';
+import { printLinks } from '../src/links.js';
 
 // Inputs: RAA_* env vars (see README).
 const SOURCE_GLB = process.env.RAA_SOURCE_GLB || 'assets/source-creature/model.glb';
@@ -29,6 +30,8 @@ const SOURCE_ANIM_DIR = process.env.RAA_SOURCE_ANIM_DIR || 'assets/source-creatu
 const TARGET_DIRECT_RIG = process.env.RAA_TARGET_DIRECT_GLB || 'assets/target/target-direct-rig.glb';
 const TARGET_TRIPO_RIG = process.env.RAA_TARGET_TRIPO_GLB || 'assets/target/target-tripo-autorig.glb';
 const OUT_DIR = process.env.RAA_OUT_DIR || 'tools/exports/retarget';
+
+printLinks();
 
 function parseGLB(filePath) {
   const buf = fs.readFileSync(filePath);

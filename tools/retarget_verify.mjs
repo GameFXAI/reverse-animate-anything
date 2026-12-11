@@ -10,12 +10,15 @@ import fs from "node:fs";
 import path from "node:path";
 import * as THREE from "three";
 import { HumanoidRetargeter } from "../src/retarget/retargeter.js";
+import { printLinks } from "../src/links.js";
 
 // Inputs: RAA_* env vars (see README).
 const SOURCE_GLB = process.env.RAA_SOURCE_GLB || "assets/source-humanoid/model.glb";
 const SOURCE_META = process.env.RAA_SOURCE_META || "assets/source-humanoid/model.json";
 const SOURCE_ANIM_DIR = process.env.RAA_SOURCE_ANIM_DIR || "assets/source-humanoid/anim";
 const TARGET_GLB = process.env.RAA_TARGET_GLB || "assets/target/target-humanoid.glb";
+
+printLinks();
 
 function parseGLB(filePath) {
   const buf = fs.readFileSync(filePath);

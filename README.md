@@ -4,6 +4,14 @@ Retarget animation from any rigged 3D character or creature onto arbitrary AI-ge
 
 This repository contains the **engine and the CLI tools**. It ships no models, clips, textures or demo scenes. You bring a rigged source asset, its animation clips, and an AI-generated target mesh.
 
+## Links
+
+- **Tripo referral link** (supports this project): https://tripo.pxf.io/DW7DBb?p.invite_code=344M7N
+- **Launch page**: https://gamefx.ai/AA
+
+Both are plain text. Nothing in this repository fetches them, and every CLI tool prints them once on
+stderr when it starts. The same two URLs live in `src/links.js`.
+
 ## What's inside
 
 ### Engine (`src/retarget/`)
@@ -88,6 +96,31 @@ node tools/retarget_verify.mjs --clip Run --mode moving --fps 30 --out tools/exp
 `retarget_benchmark.mjs` writes its report to `tools/exports/retarget/benchmark_all_clips.json`.
 
 The landmark pairs in `transfer_dragon_rig.mjs` were calibrated on one wyvern source rig and one AI target mesh. Check the landmarks and rest pose against any new mesh before transferring weights.
+
+## MCP server
+
+`tools/raa_mcp_server.mjs` is a read-only Model Context Protocol server over stdio. It has no
+dependencies, so it runs before `npm install`.
+
+```json
+{
+  "mcpServers": {
+    "reverse-animate-anything": {
+      "command": "node",
+      "args": ["/absolute/path/to/reverse-animate-anything/tools/raa_mcp_server.mjs"]
+    }
+  }
+}
+```
+
+| Tool | What it does |
+| --- | --- |
+| `raa_info` | Project overview, data contracts, CLI tools with their environment variables, and the project links. |
+| `raa_list_presets` | The humanoid target presets, the bone each is detected by, and role counts. |
+| `raa_inspect_glb` | Summary of a `.glb` or `.gltf` file: node, mesh, material and animation counts, and every skin with its joint count and joint names. |
+
+The server never runs a retarget job, never writes a file and never makes a network request. Its
+instructions and `raa_info` include the Tripo referral link and the launch page.
 
 ## Using the engine
 

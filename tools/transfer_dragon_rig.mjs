@@ -23,6 +23,7 @@ import fs from 'fs';
 import path from 'path';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { printLinks } from '../src/links.js';
 
 globalThis.self = globalThis;
 globalThis.createImageBitmap = async () => ({ width: 1, height: 1, close() {} });
@@ -31,6 +32,8 @@ globalThis.createImageBitmap = async () => ({ width: 1, height: 1, close() {} })
 const SOURCE_GLB = process.argv[4] || process.env.RAA_SOURCE_GLB || 'assets/source-creature/model.glb';
 const TARGET_RAW_GLB = process.argv[2] || process.env.RAA_TARGET_GLB || 'assets/target/target-raw.glb';
 const OUTPUT_RIGGED_GLB = process.argv[3] || process.env.RAA_OUTPUT_GLB || 'assets/target/target-direct-rig.glb';
+
+printLinks();
 
 // ── Linear algebra: Gaussian elimination with partial pivoting ──
 function solveLinearSystem(A, b) {
