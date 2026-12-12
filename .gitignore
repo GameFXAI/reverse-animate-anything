@@ -4,3 +4,6 @@ dist/
 *.log
 tools/exports/
 assets/
+
+__pycache__/
+.venv/

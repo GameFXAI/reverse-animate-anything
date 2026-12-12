@@ -1,0 +1,30 @@
+body{margin:0;background:#03070c;overflow:hidden}
+canvas{display:block;width:100vw;height:100dvh;position:absolute;inset:0;margin:auto}
+canvas.film{width:min(100vw,177.77778dvh);height:min(100dvh,56.25vw)}
+#loading{position:absolute;inset:0;display:grid;place-items:center;color:#bcecff;font:500 14px system-ui}
+#courtyard {
+  position: fixed;
+  bottom: max(24px,env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  padding: 5px;
+  background: #0a1626e6;
+  border: 1px solid #ffffff50;
+  border-radius: 30px;
+  box-shadow: 0 6px 24px #08152950;
+}
+#courtyard button {
+  font: 600 14px system-ui;
+  white-space: nowrap;
+  border: none;
+  border-radius: 24px;
+  padding: 11px min(4vw,23px);
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+}
+#courtyard button:nth-child(2) {color:#81dcff}
+#courtyard button:hover {background:#fff2}
+#courtyard button[aria-pressed=true] {background:#d7f4ff;color:#09213a}
+#courtyard kbd {border:1px solid currentColor;padding:1px 5px;border-radius:4px;margin-left:4px}

@@ -2,7 +2,23 @@
 
 Retarget animation from any rigged 3D character or creature onto arbitrary AI-generated 3D models: preset detection, custom skeleton reconstruction, foot IK, quantitative benchmarks, and lossless GLB export.
 
-This repository contains the **engine and the CLI tools**. It ships no models, clips, textures or demo scenes. You bring a rigged source asset, its animation clips, and an AI-generated target mesh.
+This repository contains the **engine and the CLI tools**. It ships no character assets, clips or textures. You bring a rigged source asset, its animation clips, and an AI-generated target mesh.
+
+## New · RAA can see motion
+
+Give your coding agent this prompt with the repo, a local video and a rigged GLB.
+
+> Read AGENTS.md and VIDEO_MOTION.md. Match the motion in my clip on my rig.
+> Inspect the frames yourself. Show the first render next to the reference, measure
+> what went wrong, retry the worst sections and keep the best verified take.
+
+[Start the video workflow](VIDEO_MOTION.md) · [Tracker](tools/motion.py) · [Three.js clip exporter](tools/motion_clip.mjs)
+
+This experimental workflow uses tracked 2D landmarks and agent review. You can start
+without a source animation file. A camera move, hidden limb or twisting wrist still
+requires judgment. The existing rig-to-rig tools remain available below.
+
+[Try the procedural courtyard preview](examples/courtyard/README.md) with a generated stand-in or your own rig.
 
 ## Links
 
