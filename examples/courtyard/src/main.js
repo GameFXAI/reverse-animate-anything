@@ -307,7 +307,31 @@ const grade = new ShaderPass({
     }`
 });
 composer.addPass(grade);
-composer.addPass(new OutputPass());
+// Recover chroma after the ACES shoulder, before display encoding.
+// Use the HDR blue excess to separate emissive pixels from neutral whites.
+const output = new OutputPass();
+output.material.uniforms.blueFrame = grade.uniforms.shotFrame;
+output.material.uniforms.blueFocus = grade.uniforms.focus;
+output.material.fragmentShader = 'uniform highp vec2 blueFocus; uniform highp float blueFrame;\n'+output.material.fragmentShader
+  .replace('// tone mapping', 'vec3 source = gl_FragColor.rgb;')
+  .replace('#ifdef SRGB_TRANSFER', `
+    if(blueFrame>80. && blueFrame<1484.){
+      float live=smoothstep(80.,128.,blueFrame)*(1.-smoothstep(1450.,1484.,blueFrame));
+      float excess=source.b-max(source.r,0.);
+      float mask=live*smoothstep(.12,.66,excess)*smoothstep(.24,.68,excess/(source.b+.001));
+      vec3 c=gl_FragColor.rgb;
+      float nearCore=1.-smoothstep(.10,.36,length((vUv-blueFocus)*vec2(1.7,1.)));
+      float coverage=mix(nearCore,1.,smoothstep(325.,370.,blueFrame));
+      mask*=mix(.12,1.,coverage)*smoothstep(.42,.95,c.b);
+      float hot=smoothstep(.55,1.,c.g);
+      float white=smoothstep(.26,.77,c.r);
+      vec3 electric=vec3(c.r*mix(.065,.95,white),
+                         c.g*mix(.39,1.,hot)+.018*c.b,
+                         c.b*1.17);
+      gl_FragColor.rgb=mix(c,electric,mask);
+    }
+    #ifdef SRGB_TRANSFER`);
+composer.addPass(output);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 function resize() {
@@ -736,7 +760,7 @@ function renderShot(dt){
     drawBlue(blue.centre,time,energy*smooth(time,-6.47,-6.19));
     trailDust(time,orbit);
     skyDome.material.uniforms.night.value = energy;
-    bloom.strength = .14+energy*.12+.28*Math.exp(-((time-14.24)**2)*100);
+    bloom.strength = .14+energy*.05+.28*Math.exp(-((time-14.24)**2)*100);
     if(tick>=1325&&tick<1424)bloom.strength=.06;
     if(tick>=963&&tick<1021)bloom.strength=.13;
     glow.position.copy(blue.centre);

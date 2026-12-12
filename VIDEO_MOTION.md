@@ -15,10 +15,10 @@ Use Node 22 and Python 3.10 or later. Run these commands from the repository roo
 ```sh
 npm ci
 python -m pip install -r tools/requirements-motion.txt
-python tools/test_motion.py
+npm test
 ```
 
-The test creates a moving target and a small joint hierarchy locally. It checks cuts, tracking, hidden points, interpolation, clip output and rejection of a regression. Keep the user's files in the ignored assets directory. Use a constant frame rate source and record its actual FPS. Normalize a variable frame rate source before choosing frame indices.
+The test suite creates a moving target and a small joint hierarchy locally. It checks cuts, tracking, hidden points, interpolation, clip output and rejection of a regression. Keep the user's files in the ignored assets directory. Use a constant frame rate source and record its actual FPS. Normalize a variable frame rate source before choosing frame indices.
 
 ## First shot
 
@@ -64,24 +64,34 @@ Inspect the overlays. Yellow points are supplied or tracked. Orange points are e
 node tools/motion_clip.mjs assets/ref/motion.json assets/rig.glb assets/map.json assets/take01.clip.json
 ```
 
-The output is Three.js AnimationClip JSON. Load with THREE.AnimationClip.parse(data) and play with an AnimationMixer on the same rig. The exporter assumes an upright camera looking down negative Z. It aims bones in the XY plane, preserves lengths and accounts for parent rotations. It holds missing observations within a shot and resets at cuts. A standard mixer can interpolate across a cut between samples, so use integer source frame times for exact cut playback. Use a fresh output filename on every run. Do not mix the same joint's rotations with another active clip.
+The output is Three.js AnimationClip JSON. Load with THREE.AnimationClip.parse(data) and play with an AnimationMixer on the same rig. The exporter assumes an upright camera looking down negative Z. It aims bones in the XY plane, preserves lengths and accounts for parent rotations. It carries the previous local rotation forward to avoid unnecessary roll flips, holds missing observations within a shot and resets at cuts. A standard mixer can interpolate across a cut between samples, so use integer source frame times for exact cut playback. Use a fresh output filename on every run. Do not mix the same joint's rotations with another active clip.
 
 4. **Render and measure.** Use your own renderer for an accurate camera match or [the courtyard preview](examples/courtyard/README.md) to check playback. Render exactly the same number of frames at the same FPS. If you have projected rig landmarks, write them directly in the motion.json format. Otherwise annotate the candidate independently using the same joint names. Never copy reference points into the candidate.
 
 ```sh
 python tools/motion.py track assets/render01.mp4 assets/render01 --anchors assets/render01-keys.json --every 1
-python tools/motion.py compare assets/ref/motion.json assets/render01/motion.json assets/review01
-python tools/motion.py compare assets/ref/motion.json assets/render02/motion.json assets/review02 --baseline assets/review01/score.json
+python tools/motion.py compare assets/ref/motion.json assets/render01/motion.json assets/review01 --mapping assets/map.json --reference-video assets/input.mp4 --candidate-video assets/render01.mp4
+python tools/motion.py compare assets/ref/motion.json assets/render02/motion.json assets/review02 --mapping assets/map.json --baseline assets/review01/score.json --gate
 ```
 
 Each motion.json has fps, width, height, start and frames. Each frame has a zero-based frame number, cut flag, points object, lost names and optional estimated names. The score is Euclidean distance as a fraction of the reference diagonal. Missing or estimated candidate points cost one diagonal. Estimated reference points are excluded. Coverage counts frames with at least one observed reference point. Inspect counts per joint too. A low score on a few visible points says little about an entire shot.
+
+## Review a take offline
+
+Open `review.html` in the output folder. Keep the adjacent JPEG files with it. Supply the original files used for tracking with both video options. Each video uses its own zero-based `start` offset. With neither option, the page displays the tracked points alone. Use a fresh folder per comparison. Treat the review folder like the original footage.
+
+- Use the slider or arrow keys to step through frames. Click a measured error to isolate the joint. Pink lines point toward the reference. Orange points are estimates.
+- Start with `trackingGaps` if coverage is poor. `measured` describes matched observations alone. Dropping hard frames can artificially lower that number. The main score retains missing-point penalties.
+- `shots` uses reference cut frames as keys. `joints` reports each trajectory separately. `travel` compares consecutive displacement vectors in fractions of the image diagonal per frame, skipping reference cuts. Unavailable candidate displacements cost two diagonals. A difference in cut detection appears in `cutMismatch`.
+- Pass the same optional `--mapping` as the clip exporter for `directions` in degrees. It compares oriented image-plane vectors, wrapping correctly across 180 degrees. A missing or subpixel candidate segment costs 180 degrees. Reference segments shorter than one pixel are skipped. A segment with no measurable samples needs new annotations or a smaller map. Use `peakFrame` to investigate the worst values. Verify that both views have matching framing and aspect ratio.
+- `--gate` requires `--baseline`. A successful comparison exits 0 for an improvement and 2 for a rejected take, writing the report in both cases. Treat other failures, or a missing score file, as execution errors. A new score format, changed reference or different segment definitions require rescoring the previous render.
 
 ## Agent retry loop
 
 - Keep a manifest per attempt with the reference hash, shot bounds, rig, camera, changed parameters, metrics, and paths to the render and overlays. Never overwrite the best take.
 - Read score.json and inspect next.inspect windows plus both sides of each cut. When trackingIncomplete is true, check the missing and estimated points before trusting a numerical improvement. If you correct the reference, rescore all competing takes against it.
 - Fix framing first. If background corners move together, correct the camera. Then check shoulder and hip directions, elbow bend, wrist path, thumb side and finger spread. Inspect the silhouettes in motion. For a forearm crossing a face, test the nearest point of the entire shoulder-elbow and elbow-wrist segments against a head volume in 3D. A matching wrist position alone can hide a collision.
-- Change one cause per pass. Re-render the edited shot with handles on either side. Require lower mean error with no increase in p95 or missing points. Also reject new clipping, impossible twists, foot sliding or regressions on previously good shots. Roll back failed attempts.
+- Change one cause per pass. Re-render the edited shot with handles on either side. Require lower overall mean with no increase in p95, peak or missing points. The strict gate also checks mean, p95 and peak per shot, joint, displacement and mapped direction, missing counts per shot and joint, and new cut mismatches. Read `regressions` for the failed checks. Treat a passing score as a candidate for visual review. Also reject new clipping, impossible twists, foot sliding or regressions on previously good shots. Roll back failed attempts.
 - Repeat on the next worst window. After three attempts without progress, report the ambiguity and best result. Ask for another angle only if it would resolve the blocker. Verify the complete cut at normal speed and deliver a side-by-side, clip, score and unresolved timestamps.
 
 A single RGB view cannot reliably separate an orbiting camera from a turning torso. For heavily occluded or stylized footage, use the exported motion as a guide for manual 3D posing. The agent runs this loop. No autonomous service runs in the background.

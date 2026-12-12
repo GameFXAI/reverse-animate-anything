@@ -14,6 +14,11 @@ Give your coding agent this prompt with the repo, a local video and a rigged GLB
 
 [Start the video workflow](VIDEO_MOTION.md) · [Tracker](tools/motion.py) · [Three.js clip exporter](tools/motion_clip.mjs)
 
+Each comparison creates an offline **frame review** with a scrubber, joint overlays,
+tracking gaps and links to the worst frames. The optional regression gate checks
+every shot, landmark and mapped bone direction against your previous take.
+[Read the score and retry safely](VIDEO_MOTION.md#review-a-take-offline).
+
 This experimental workflow uses tracked 2D landmarks and agent review. You can start
 without a source animation file. A camera move, hidden limb or twisting wrist still
 requires judgment. The existing rig-to-rig tools remain available below.

@@ -8,6 +8,7 @@
     "benchmark:dragon": "node tools/dragon_benchmark.mjs",
     "benchmark:humanoid": "node tools/retarget_benchmark.mjs",
     "verify:humanoid": "node tools/retarget_verify.mjs",
+    "test": "python -m unittest discover -s tools -p test_*.py",
     "mcp": "node tools/raa_mcp_server.mjs"
   },
   "dependencies": {

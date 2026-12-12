@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RAA | Motion review</title>
+<style>
+*{box-sizing:border-box}body{background:#09141d;color:#eef6fa;max-width:1380px;margin:auto;padding:3vw;font:16px/1.5 system-ui}
+header,nav,section{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}
+h1{font-size:24px}h2{font-size:14px;letter-spacing:.08em;text-transform:uppercase;color:#92b3c9}
+button,select{background:#152c3b;border:1px solid #335164;color:inherit;padding:9px 14px;border-radius:6px;cursor:pointer}
+button:hover,button[aria-current=true]{border-color:#69e8db;color:#69e8db}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:18px 0}
+canvas{display:block;width:100%;background:#102231}input{accent-color:#6bfada}input[type=range]{width:100%;margin:16px 0}
+output,b{color:#69e8db;font-variant-numeric:tabular-nums}p{color:#a7bfd0}strong{color:#ffbc83}
+table{width:100%;text-align:right;font-variant-numeric:tabular-nums;border-collapse:collapse}
+th:first-child,td:first-child{text-align:left}td,th{padding:7px;border-bottom:1px solid #233849}
+@media(max-width:680px){main{grid-template-columns:1fr}body{font-size:13px}}
+</style>
+<header><h1>RAA &nbsp; / &nbsp; Motion review</h1><b id="decision"></b></header>
+<section id="metrics"></section><output id="measured"></output><p id="warnings"></p>
+<main><div><h2>Reference</h2><canvas id="ref"></canvas></div><div><h2>Render</h2><canvas id="trial"></canvas></div></main>
+<nav><button id="prev" aria-label="Previous frame">&#9664;</button><button id="next" aria-label="Next frame">&#9654;</button>
+<output id="time"></output><select id="joint" aria-label="Landmark"><option value="">All landmarks</option></select>
+<label><input type="checkbox" id="marks" checked> Landmarks</label>
+<label><input type="checkbox" id="ghost" checked> Reference vectors</label></nav>
+<input id="frame" aria-label="Frame" type="range" min="0" step="1">
+<section id="legend">Cyan = observed &nbsp; Orange = estimated &nbsp; Pink = error to reference</section>
+<h2>Measured pose errors</h2><nav id="poses"></nav>
+<h2>Tracking gaps</h2><nav id="gaps"></nav>
+<h2>Review windows</h2><nav id="windows"></nav>
+<h2>Position error &middot; % of image diagonal</h2>
+<table><thead><tr><th>Joint</th><th>Frame</th><th>Mean</th><th>95th</th><th>Missing</th></tr></thead><tbody id="errors"></tbody></table>
+<h2>Peak displacement and direction errors including gaps</h2><nav id="peaks"></nav>
+<h2>Baseline checks</h2><div id="issues"></div>
+<script>
+const {ref,trial,score,images}=__DATA__;
+const get=id=>document.getElementById(id), slider=get('frame'), joint=get('joint');
+const pct=x=>(100*x).toFixed(2)+'%', n=ref.frames.length;
+slider.max=n-1; slider.value=(score.worstMeasured[0]??score.worst[0]).frame;
+get('decision').textContent=score.improved===undefined?'First measurement':score.improved?'Metrics improved / inspect poses':'Keep baseline';
+get('metrics').textContent='Mean '+pct(score.mean)+'   /   P95 '+pct(score.p95)+'   /   Peak '+pct(score.peak)+'   /   Coverage '+pct(score.coverage);
+get('measured').textContent='Measured pairs '+score.measured.observations+' / '+score.observations+
+ (score.measured.mean===null?'':'   /   Mean without gaps '+pct(score.measured.mean));
+get('warnings').textContent=[score.next.trackingIncomplete?'Incomplete tracking. Check estimates and missing landmarks.':'',
+score.cutMismatch.length?'Cuts differ at frames '+score.cutMismatch.join(', '):'',images?'':'Landmark view only. Supply both videos for image overlays.'].join(' ');
+for(const name of Object.keys(score.joints))joint.add(new Option(name,name));
+for(const [id,rows] of [['poses',score.worstMeasured],['gaps',score.trackingGaps]]){
+ for(const r of rows.slice(0,5)){
+  const btn=document.createElement('button');btn.textContent=r.joint+' / '+r.frame+' / '+(r.reason??pct(r.error));
+  btn.onclick=()=>{joint.value=r.joint;go(r.frame)};get(id).append(btn);
+ }
+ if(!rows.length)get(id).textContent=id==='poses'?'No measured matches':'None';
+}
+for(const [lo,hi,name] of score.next.inspect){
+ const btn=document.createElement('button');btn.textContent=name+'  '+lo+' - '+hi;
+ const peak=score.worst.find(r=>r.frame>=lo&&r.frame<=hi);
+ btn.onclick=()=>{joint.value=name;go(peak?.frame??lo)};get('windows').append(btn);
+}
+for(const group of ['travel','directions']){
+ for(const [name,value] of Object.entries(score[group])){
+  const btn=document.createElement('button');
+  btn.textContent=name+' / '+value.peakFrame+' / '+(group==='travel'?pct(value.peak):value.peak.toFixed(1)+' deg');
+  btn.onclick=()=>{joint.value=group==='travel'?name:'';go(value.peakFrame)};get('peaks').append(btn);
+ }
+}
+for(const issue of score.regressions??[]){
+ const item=document.createElement('p');
+ item.textContent=issue.scope+' / '+issue.metric+'  '+(issue.frame??(issue.before.toFixed(5)+' -> '+issue.after.toFixed(5)));
+ get('issues').append(item);
+}
+if(!score.regressions?.length)get('issues').textContent=score.improved?'No measured regressions. Check depth and contact visually.':'Use this score.json as a baseline for your next take.';
+let version=0;
+function draw(id,take,i,token){
+ const c=get(id),ctx=c.getContext('2d'),row=take.frames[i];
+ c.width=960;c.height=Math.round(960*take.height/take.width);
+ function paint(img){
+  if(token!==version)return;
+  if(img)ctx.drawImage(img,0,0,c.width,c.height);
+  if(!get('marks').checked)return;
+  const xy=p=>[p[0]*c.width,p[1]*c.height];
+  function line(a,b,color){ctx.beginPath();ctx.moveTo(...xy(a));ctx.lineTo(...xy(b));ctx.strokeStyle=color;ctx.lineWidth=4;ctx.stroke()}
+  for(const [a,b] of Object.values(score.segments))if(row.points[a]&&row.points[b])line(row.points[a],row.points[b],'#c6f0ff');
+  for(const [name,p] of Object.entries(row.points)){
+   if(joint.value&&name!==joint.value)continue;
+   const target=ref.frames[i].points[name];
+   if(id==='trial'&&target&&get('ghost').checked&&!ref.frames[i].estimated?.includes(name)&&!row.estimated?.includes(name))line(p,target,'#ff5896');
+   const [x,y]=xy(p);ctx.beginPath();ctx.arc(x,y,8,0,Math.PI*2);ctx.strokeStyle='#09141d';ctx.lineWidth=3;ctx.stroke();
+   ctx.fillStyle=row.estimated?.includes(name)?'#ffab54':'#5affec';ctx.fill();
+   ctx.font='bold 20px system-ui';const tx=Math.max(0,Math.min(x+11,c.width-ctx.measureText(name).width-2));
+   ctx.strokeText(name,tx,Math.max(22,y));ctx.fillText(name,tx,Math.max(22,y));
+  }
+ }
+ if(!images)return paint();
+ const img=new Image();img.onload=()=>paint(img);img.onerror=()=>{if(token===version)get('warnings').textContent='Missing image '+id+' '+i};img.src=id+'-'+i+'.jpg';
+}
+function go(i){
+ slider.value=i;i=+slider.value;version++;
+ const a=ref.frames[i],b=trial.frames[i];
+ get('time').textContent='Frame '+i+' / '+(n-1)+'   '+(((ref.start??0)+i)/ref.fps).toFixed(3)+'s'+(a.cut?'  CUT':'');
+ draw('ref',ref,i,version);draw('trial',trial,i,version);
+ const body=get('errors');body.replaceChildren();
+ for(const [name,stats] of Object.entries(score.joints)){
+  const x=a.points[name],y=b.points[name];
+  const value=!x||a.estimated?.includes(name)?'Unscored':!y||b.estimated?.includes(name)?'Missing':
+   pct(Math.hypot((x[0]-y[0])*ref.width,(x[1]-y[1])*ref.height)/Math.hypot(ref.width,ref.height));
+  const tr=body.insertRow();for(const v of [name,value,pct(stats.mean),pct(stats.p95),stats.missing])tr.insertCell().textContent=v;
+ }
+}
+get('prev').onclick=()=>go(+slider.value-1);get('next').onclick=()=>go(+slider.value+1);
+for(const el of [slider,joint,get('ghost'),get('marks')])el.oninput=()=>go(+slider.value);
+document.onkeydown=e=>{if(e.target.matches('select,input'))return;if(['ArrowLeft','ArrowRight'].includes(e.key))go(+slider.value+(e.key==='ArrowLeft'?-1:1))};
+go(+slider.value);
+</script></html>

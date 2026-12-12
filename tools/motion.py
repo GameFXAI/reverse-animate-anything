@@ -6,6 +6,7 @@ from pathlib import Path
 
 import cv2 as cv
 import numpy as np
+from motion_review import compare
 
 
 def read(path):
@@ -40,6 +41,8 @@ def track(video, folder, anchors=None, start=0, count=None, threshold=0.36, ever
     cuts = set(spec.get("cuts", []))
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
+    if (folder/"motion.json").exists():
+        raise FileExistsError("Use a fresh tracking folder to preserve previous takes")
     stream = cv.VideoCapture(str(video))
     fps = stream.get(cv.CAP_PROP_FPS)
     if not stream.isOpened() or not (0 < fps <= 1000) or start < 0:
@@ -141,61 +144,6 @@ def track(video, folder, anchors=None, start=0, count=None, threshold=0.36, ever
     return result
 
 
-def missing_or_sparse(ref, trial, misses):
-    return bool(misses or any(not row["points"] or row.get("estimated") or row.get("lost")
-                              for take in [ref, trial] for row in take["frames"]))
-
-
-def compare(reference, candidate, folder, baseline=None):
-    ref, trial = read(reference), read(candidate)
-    if len(ref["frames"]) != len(trial["frames"]) or abs(ref["fps"]-trial["fps"]) > .001:
-        raise ValueError("Align frame counts and rates before comparing")
-    scale = np.array([ref["width"], ref["height"]])
-    diag = np.linalg.norm(scale)
-    scores, misses, observed, worst = [], 0, 0, []
-    for i, (a, b) in enumerate(zip(ref["frames"], trial["frames"])):
-        if a["frame"] != i or b["frame"] != i:
-            raise ValueError("Expected contiguous zero-based frames")
-        errors = {}
-        for k, xy in a["points"].items():
-            if k in a.get("estimated", []):
-                continue
-            observed += 1
-            if k not in b["points"] or k in b.get("estimated", []):
-                misses += 1
-                errors[k] = 1.
-            else:
-                p = np.array(b["points"][k])
-                if p.shape != (2,) or not ((p >= 0) & (p < 1)).all():
-                    raise ValueError(f"Bad candidate point {k} at {i}")
-                errors[k] = float(np.linalg.norm((p-xy)*scale)/diag)
-        if errors:
-            worst.append(dict(frame=i, joint=max(errors, key=errors.get), error=max(errors.values())))
-            scores.extend(errors.values())
-    if not observed:
-        raise ValueError("No reference points. Annotate keys first.")
-    import hashlib
-    report = dict(reference=hashlib.sha256(Path(reference).read_bytes()).hexdigest(),
-                  mean=float(np.mean(scores)), p95=float(np.percentile(scores, 95)),
-                  missing=misses, observations=observed, coverage=len(worst)/len(ref["frames"]),
-                  worst=sorted(worst, key=lambda x: -x["error"])[:20])
-    report["next"] = {
-        "inspect": [[max(0,r["frame"]-3), min(len(ref["frames"])-1,r["frame"]+3),r["joint"]]
-                    for r in report["worst"][:5] if r["error"] > 0],
-        "trackingIncomplete": missing_or_sparse(ref, trial, misses),
-    }
-    if baseline:
-        old = read(baseline)
-        if report["reference"] != old["reference"]:
-            raise ValueError("Reference changed. Score the previous take again.")
-        report["improved"] = bool(report["mean"] < old["mean"] and report["p95"] <= old["p95"]
-                                  and misses <= old["missing"])
-    Path(folder).mkdir(parents=True, exist_ok=True)
-    dump(Path(folder)/"score.json", report)
-    print(json.dumps({k:v for k,v in report.items() if k != "worst"}))
-    return report
-
-
 if __name__ == "__main__":
     print("RAA links: https://tripo.pxf.io/DW7DBb?p.invite_code=344M7N | https://gamefx.ai/AA", file=sys.stderr)
     parser = argparse.ArgumentParser(description=__doc__)
@@ -212,5 +160,14 @@ if __name__ == "__main__":
     for arg in ("reference", "candidate", "folder"):
         p.add_argument(arg)
     p.add_argument("--baseline")
+    p.add_argument("--mapping", help="Bone map for projected direction checks")
+    p.add_argument("--reference-video")
+    p.add_argument("--candidate-video")
+    p.add_argument("--gate", action="store_true", help="Exit 2 unless improved against baseline")
     args = vars(parser.parse_args())
-    (track if args.pop("action") == "track" else compare)(**args)
+    gate = args.pop("gate", False)
+    if gate and not args.get("baseline"):
+        parser.error("--gate requires --baseline")
+    result = (track if args.pop("action") == "track" else compare)(**args)
+    if gate and not result["improved"]:
+        sys.exit(2)

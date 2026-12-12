@@ -10,6 +10,10 @@ Read [VIDEO_MOTION.md](VIDEO_MOTION.md) before touching animation. You own the r
 Inspect the actual frames, seed named landmarks yourself, track and render a first take, then
 score it against independently observed reference points. Inspect the worst windows at full
 frame rate and revise one cause at a time. Preserve the best take and a record of what failed.
+Run `npm test` after installing the motion dependencies. Inspect `review.html` and
+`score.json` together. Separate tracking gaps from measured pose errors. Use the same
+`--mapping` for each attempt and `--baseline <best-score.json> --gate` for retries.
+Keep the previous take if the gate rejects the revision or visual inspection fails.
 Never report an inferred pose as measured. The optional video tools use Python and OpenCV.
 If a user only gives you a repo link, ask for a local clip and a target rig if you cannot find
 them in their workspace. Keep their media and generated outputs outside git.

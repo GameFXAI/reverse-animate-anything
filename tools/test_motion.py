@@ -38,6 +38,10 @@ class MotionTest(unittest.TestCase):
             dump(base/"bad.json",bad)
             before = compare(ref,base/"bad.json",base/"first")
             self.assertEqual(before["missing"],2)
+            review = base/"images"
+            compare(ref,base/"bad.json",review,reference_video=movie,candidate_video=movie)
+            self.assertEqual(len(list(review.glob("*.jpg"))),32)
+            self.assertNotIn("__DATA__", (review/"review.html").read_text(encoding="utf8"))
             self.assertTrue(compare(ref,ref,base/"next",base/"first"/"score.json")["improved"])
             self.assertFalse(compare(ref,base/"bad.json",base/"last",base/"next"/"score.json")["improved"])
             bad["fps"] = 60

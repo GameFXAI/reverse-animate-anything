@@ -12,8 +12,21 @@ const bytes = fs.readFileSync(glb);
 if (bytes.toString('ascii', 0, 4) !== 'glTF' || bytes.readUInt32LE(4) !== 2) throw Error('Expected GLB 2');
 const { nodes } = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
 if (!motion.frames.length || !(motion.fps > 0) || !Object.keys(map).length) throw Error('Empty take or map');
+if (![motion.width,motion.height,motion.fps].every(x => Number.isFinite(x) && x > 0))
+  throw Error('Invalid video dimensions or rate');
+motion.frames.forEach((row,i) => {
+  if (row.frame !== i) throw Error('Expected contiguous zero-based frames at ' + i);
+  for (const [name,point] of Object.entries(row.points)) {
+    if (!Array.isArray(point) || point.length !== 2 ||
+        !point.every(x => Number.isFinite(x) && x >= 0 && x < 1))
+      throw Error('Invalid landmark ' + name + ' at ' + i);
+  }
+});
 const parent = new Map();
-nodes.forEach((node, i) => node.children?.forEach(j => parent.set(j, i)));
+nodes.forEach((node, i) => node.children?.forEach(j => {
+  if (!Number.isInteger(j) || !nodes[j] || parent.has(j)) throw Error('Invalid parent for node ' + j);
+  parent.set(j,i);
+}));
 const find = name => {
   const match = nodes.map((node, i) => node.name === name ? i : -1).filter(i => i >= 0);
   if (match.length !== 1) throw Error('Expected one node named ' + name);
@@ -41,6 +54,9 @@ for (const row of motion.frames) {
     const local = new Quaternion(...(node.rotation ?? [0,0,0,1]));
     if (spec) {
       if (row.cut) spec.last = null;
+      // Carry the previous local roll through the shot. Re-aiming from rest on
+      // every sample can flip the twist as a bone passes opposite its rest axis.
+      if (spec.last) local.copy(spec.last);
       const a = row.points[spec.from], b = row.points[spec.to];
       if (a && b && (a[0] !== b[0] || a[1] !== b[1])) {
         const d = new Vector3((b[0]-a[0])*motion.width,(a[1]-b[1])*motion.height,0)
@@ -49,7 +65,7 @@ for (const row of motion.frames) {
         local.premultiply(new Quaternion().setFromUnitVectors(axis,d)).normalize();
         spec.hits++;
         if (row.estimated?.some(k => k === spec.from || k === spec.to)) spec.estimated++;
-      } else if (spec.last) local.copy(spec.last);
+      }
       if (spec.last && local.dot(spec.last) < 0) local.fromArray(local.toArray().map(x => -x));
       spec.last = local;
       spec.values.push(...local.toArray());
