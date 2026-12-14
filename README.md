@@ -4,6 +4,10 @@ Retarget animation from any rigged 3D character or creature onto arbitrary AI-ge
 
 This repository contains the **engine and the CLI tools**. It ships no character assets, clips or textures. You bring a rigged source asset, its animation clips, and an AI-generated target mesh.
 
+## Motion correction and reference views
+
+[Motion correction](MOTION-CORRECTION.md) covers elbow and knee constraints, rotation smoothing and floor contact after export. The same guide shows how to export six source views from a Three.js scene. These helpers are opt-in.
+
 ## New · RAA can see motion
 
 Give your coding agent this prompt with the repo, a local video and a rigged GLB.
