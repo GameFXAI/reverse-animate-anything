@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,"><title>Dodge the bull · RAA</title><style>
+*{box-sizing:border-box}body{margin:0;min-height:100dvh;background:#171c1a;color:#fff4db;font:16px/1.5 system-ui;display:grid;place-items:center}
+main{width:min(100%,1250px)}header,footer{display:flex;align-items:center;justify-content:space-between;padding:15px 3%;gap:8px}strong{font:clamp(20px,3vw,34px) Georgia}canvas{width:100%;display:block;touch-action:none}button{background:#ffbf67;color:#1b2018;font:inherit;font-weight:bold;border:0;border-radius:6px;padding:10px 16px;cursor:pointer}
+output{flex:1;text-align:center}button:disabled{opacity:.52}small{color:#f7bd78}
+[hidden]{display:none}label{cursor:pointer}#seek{flex:1;min-width:40px}#clock{font-variant-numeric:tabular-nums}
+</style></head>
+<body><main><header><strong>Dodge the bull</strong><label><small>Review GLB</small><input type="file" id="file" accept=".glb" hidden></label></header>
+<canvas aria-label="A traveler facing a bull in a meadow"></canvas>
+<footer id="game"><button id="left" disabled>← A</button><output aria-live="polite">Dodge when the bull leaps</output><button id="right" disabled>D →</button><button id="start">Play</button></footer>
+<footer id="review" hidden><button id="back">Back</button><input id="seek" type="range" min="0" value="0" step="1" aria-label="Frame"><span id="clock"></span></footer>
+</main><script type="module" src="./main.js"></script></body></html>

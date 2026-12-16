@@ -66,6 +66,8 @@ node tools/motion_clip.mjs assets/ref/motion.json assets/rig.glb assets/map.json
 
 The output is Three.js AnimationClip JSON. Load with THREE.AnimationClip.parse(data) and play with an AnimationMixer on the same rig. The exporter assumes an upright camera looking down negative Z. It aims bones in the XY plane, preserves lengths and accounts for parent rotations. It carries the previous local rotation forward to avoid unnecessary roll flips, holds missing observations within a shot and resets at cuts. A standard mixer can interpolate across a cut between samples, so use integer source frame times for exact cut playback. Use a fresh output filename on every run. Do not mix the same joint's rotations with another active clip.
 
+**Optional Blender pass.** [Embed the rotation clip and edit the take](BLENDER.md) before rendering. Keep keyed holds at camera cuts, check foot targets in world space, inspect both palms in a second view and export a separate result for comparison. [Dodge the bull](examples/bull/README.md) includes a complete local round trip.
+
 4. **Render and measure.** Use your own renderer for an accurate camera match or [the courtyard preview](examples/courtyard/README.md) to check playback. Render exactly the same number of frames at the same FPS. If you have projected rig landmarks, write them directly in the motion.json format. Otherwise annotate the candidate independently using the same joint names. Never copy reference points into the candidate.
 
 ```sh

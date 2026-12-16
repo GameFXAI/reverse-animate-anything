@@ -4,6 +4,12 @@ Retarget animation from any rigged 3D character or creature onto arbitrary AI-ge
 
 This repository contains the **engine and the CLI tools**. It ships no character assets, clips or textures. You bring a rigged source asset, its animation clips, and an AI-generated target mesh.
 
+## Dodge the bull and edit a take in Blender
+
+[Play on GameFX](https://gamefx.ai/bull) · [Run the local bull example](examples/bull/README.md) · [Blender guide](BLENDER.md)
+
+Use the keyboard or tap to dodge. Bake both performers and the camera, adjust their keys in Blender, and scrub the result in Three.js. The companion tools also accept your own animated GLBs or rotation clips from the video tracker. For skinned rigs, check the evaluated hand and face triangles before exporting.
+
 ## Motion correction and reference views
 
 [Motion correction](MOTION-CORRECTION.md) covers elbow and knee constraints, rotation smoothing and floor contact after export. The same guide shows how to export six source views from a Three.js scene. These helpers are opt-in.
