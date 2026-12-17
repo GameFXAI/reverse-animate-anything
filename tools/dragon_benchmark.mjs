@@ -22,6 +22,7 @@ import path from 'node:path';
 import * as THREE from 'three';
 import { DragonRetargeter } from '../src/retarget/dragon_retarget.js';
 import { printLinks } from '../src/links.js';
+import { parseGLB, buildNodeRigFromGLB } from './node_glb_loader.mjs';
 
 // Inputs: RAA_* env vars (see README).
 const SOURCE_GLB = process.env.RAA_SOURCE_GLB || 'assets/source-creature/model.glb';
@@ -32,136 +33,6 @@ const TARGET_TRIPO_RIG = process.env.RAA_TARGET_TRIPO_GLB || 'assets/target/targ
 const OUT_DIR = process.env.RAA_OUT_DIR || 'tools/exports/retarget';
 
 printLinks();
-
-function parseGLB(filePath) {
-  const buf = fs.readFileSync(filePath);
-  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  if (dv.getUint32(0, true) !== 0x46546c67) throw new Error(`Not a GLB: ${filePath}`);
-  const totalLen = dv.getUint32(8, true);
-  let offset = 12, json = null, bin = null;
-  while (offset < totalLen) {
-    const len = dv.getUint32(offset, true);
-    const type = dv.getUint32(offset + 4, true);
-    const data = buf.subarray(offset + 8, offset + 8 + len);
-    if (type === 0x4e4f534a) json = JSON.parse(data.toString('utf8'));
-    else if (type === 0x004e4942) bin = Buffer.from(data);
-    offset += 8 + len;
-  }
-  return { json, bin };
-}
-
-function readAccessor(json, bin, idx) {
-  const acc = json.accessors[idx];
-  const bv = json.bufferViews[acc.bufferView];
-  const byteOffset = (bv.byteOffset || 0) + (acc.byteOffset || 0);
-  const comps = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 }[acc.type];
-  const Typed = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array }[acc.componentType];
-  const out = new Typed(acc.count * comps);
-  const bpe = Typed.BYTES_PER_ELEMENT;
-  const stride = bv.byteStride || 0;
-  if (!stride || stride === comps * bpe) {
-    out.set(new Typed(bin.buffer, bin.byteOffset + byteOffset, acc.count * comps));
-  } else {
-    const dv = new DataView(bin.buffer, bin.byteOffset);
-    for (let i = 0; i < acc.count; i++) {
-      for (let c = 0; c < comps; c++) {
-        const off = byteOffset + i * stride + c * bpe;
-        out[i * comps + c] = acc.componentType === 5126 ? dv.getFloat32(off, true)
-          : acc.componentType === 5123 ? dv.getUint16(off, true)
-          : acc.componentType === 5121 ? dv.getUint8(off)
-          : dv.getUint32(off, true);
-      }
-    }
-  }
-  return { acc, comps, data: out };
-}
-
-function buildNodeRigFromGLB(glbPath, metaPath = null) {
-  const { json, bin } = parseGLB(glbPath);
-  const meta = metaPath ? JSON.parse(fs.readFileSync(metaPath, 'utf8')) : null;
-  const skinJointIndices = new Set((json.skins || []).flatMap(s => s.joints));
-
-  const nodes = json.nodes.map((n, i) => {
-    let obj;
-    if (n.mesh !== undefined && n.skin !== undefined) {
-      const meshDef = json.meshes[n.mesh];
-      const p = meshDef.primitives[0];
-      const geom = new THREE.BufferGeometry();
-      const pos = readAccessor(json, bin, p.attributes.POSITION);
-      geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos.data), 3));
-      if (p.attributes.JOINTS_0 !== undefined) {
-        const j = readAccessor(json, bin, p.attributes.JOINTS_0);
-        geom.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(j.data), 4));
-      }
-      if (p.attributes.WEIGHTS_0 !== undefined) {
-        const w = readAccessor(json, bin, p.attributes.WEIGHTS_0);
-        geom.setAttribute('skinWeight', new THREE.BufferAttribute(new Float32Array(w.data), 4));
-      }
-      if (p.indices !== undefined) {
-        const ind = readAccessor(json, bin, p.indices);
-        geom.setIndex(new THREE.BufferAttribute(ind.data, 1));
-      }
-      obj = new THREE.SkinnedMesh(geom, new THREE.MeshBasicMaterial());
-    } else if (skinJointIndices.has(i)) {
-      obj = new THREE.Bone();
-    } else {
-      obj = new THREE.Object3D();
-    }
-
-    if (meta) {
-      obj.name = `n${i}`;
-      obj.userData.slName = meta.nodes[i]?.name ?? n.name ?? `node_${i}`;
-      obj.userData.slPath = meta.nodes[i]?.path ?? '';
-    } else {
-      obj.name = THREE.PropertyBinding.sanitizeNodeName(n.name ?? `node_${i}`);
-      if (n.extras?.slName) obj.userData.slName = n.extras.slName;
-    }
-    obj.userData.gltfNodeIndex = i;
-
-    if (n.matrix) new THREE.Matrix4().fromArray(n.matrix).decompose(obj.position, obj.quaternion, obj.scale);
-    else {
-      if (n.translation) obj.position.fromArray(n.translation);
-      if (n.rotation) obj.quaternion.fromArray(n.rotation);
-      if (n.scale) obj.scale.fromArray(n.scale);
-    }
-    return obj;
-  });
-
-  const hasParent = new Set();
-  json.nodes.forEach((n, i) => (n.children || []).forEach(c => { nodes[i].add(nodes[c]); hasParent.add(c); }));
-
-  const root = new THREE.Group();
-  root.name = path.basename(glbPath);
-  const sceneDef = json.scenes?.[json.scene ?? 0];
-  const rootIndices = sceneDef?.nodes ?? nodes.map((_, i) => i).filter(i => !hasParent.has(i));
-  rootIndices.forEach(r => root.add(nodes[r]));
-  root.updateMatrixWorld(true);
-
-  const nodeNameToIndex = new Map();
-  nodes.forEach((obj, i) => nodeNameToIndex.set(obj.name, i));
-
-  let primarySkinned = null;
-  json.nodes.forEach((n, i) => {
-    if (n.mesh !== undefined && n.skin !== undefined) {
-      const skDef = json.skins[n.skin];
-      const bones = skDef.joints.map(ji => nodes[ji]);
-      const ibms = [];
-      if (skDef.inverseBindMatrices !== undefined) {
-        const raw = readAccessor(json, bin, skDef.inverseBindMatrices).data;
-        for (let b = 0; b < bones.length; b++) ibms.push(new THREE.Matrix4().fromArray(raw, b * 16));
-      }
-      const skeleton = new THREE.Skeleton(bones, ibms);
-      nodes[i].bind(skeleton, nodes[i].matrixWorld);
-      if (!primarySkinned || nodes[i].geometry.attributes.position.count > primarySkinned.geometry.attributes.position.count) {
-        primarySkinned = nodes[i];
-      }
-    }
-  });
-
-  const byPath = new Map();
-  if (meta) meta.nodes.forEach((n, i) => { if (nodes[i]) byPath.set(n.path, nodes[i]); });
-  return { root, nodes, byPath, nodeNameToIndex, primarySkinned, json, bin };
-}
 
 function loadSlanimNode(slanimPath, byPath) {
   const buf = fs.readFileSync(slanimPath);

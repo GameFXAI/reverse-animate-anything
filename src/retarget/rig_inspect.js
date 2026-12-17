@@ -95,6 +95,7 @@ export function inspectRig(root, { label = "rig", useSlName = false } = {}) {
     totalFaces: 0,
     zeroWeightVertices: 0,
     nonUnitWeightVertices: 0,
+    nonFiniteVertices: 0,
     boneCount: boneSet.size,
     activeBones: 0,
     zeroWeightBones: [],
@@ -117,13 +118,21 @@ export function inspectRig(root, { label = "rig", useSlName = false } = {}) {
       meshToRig.multiplyMatrices(rootMatInv, mesh.matrixWorld);
       for (let i = 0; i < vertCount; i++) {
         _v0.fromBufferAttribute(pos, i).applyMatrix4(meshToRig);
+        if (!Number.isFinite(_v0.x) || !Number.isFinite(_v0.y) || !Number.isFinite(_v0.z)) {
+          skinStats.nonFiniteVertices++;
+        }
         bbox.expandByPoint(_v0);
 
         if (skinIdx && skinWt) {
           let sum = 0;
+          let badWeight = false;
           for (let k = 0; k < 4; k++) {
             const w = skinWt.getComponent(i, k);
             const ji = skinIdx.getComponent(i, k);
+            if (!Number.isFinite(w) || !Number.isFinite(ji)) {
+              badWeight = true;
+              continue;
+            }
             sum += w;
             if (w > 0.005 && bones[ji]) {
               const b = bones[ji];
@@ -133,7 +142,8 @@ export function inspectRig(root, { label = "rig", useSlName = false } = {}) {
               if (prevMin === undefined || _v0.y < prevMin) skinStats.perBoneMinY.set(bn, _v0.y);
             }
           }
-          if (sum < 1e-4) skinStats.zeroWeightVertices++;
+          if (badWeight) skinStats.nonFiniteVertices++;
+          else if (sum < 1e-4) skinStats.zeroWeightVertices++;
           else if (Math.abs(sum - 1) > 0.02) skinStats.nonUnitWeightVertices++;
         }
       }

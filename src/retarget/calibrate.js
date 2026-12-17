@@ -390,7 +390,9 @@ export function calibrateReferencePose(sourceRig, targetRig, mapping, sourceFram
   sourceRig.root.updateMatrixWorld(true);
 
   const legScale = targetFrame.legLength / sourceFrame.legLength;
-  const heightScale = targetRig.height / sourceRig.height;
+  const heightScale = (sourceRig.bbox.isEmpty() || targetRig.bbox.isEmpty())
+    ? legScale
+    : targetRig.height / sourceRig.height;
 
   return {
     srcCalibCanonQ,

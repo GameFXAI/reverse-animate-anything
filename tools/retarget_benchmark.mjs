@@ -10,6 +10,7 @@ import path from "node:path";
 import * as THREE from "three";
 import { HumanoidRetargeter } from "../src/retarget/retargeter.js";
 import { printLinks } from "../src/links.js";
+import { buildNodeRigFromGLB } from "./node_glb_loader.mjs";
 
 // Inputs: RAA_* env vars (see README).
 const SOURCE_GLB = process.env.RAA_SOURCE_GLB || "assets/source-humanoid/model.glb";
@@ -18,125 +19,6 @@ const SOURCE_ANIM_DIR = process.env.RAA_SOURCE_ANIM_DIR || "assets/source-humano
 const PRESET_DIR = process.env.RAA_PRESET_DIR || "assets/target-presets";
 
 printLinks();
-
-function parseGLB(filePath) {
-  const buf = fs.readFileSync(filePath);
-  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  if (dv.getUint32(0, true) !== 0x46546c67) throw new Error(`Not a GLB: ${filePath}`);
-  const totalLen = dv.getUint32(8, true);
-  let offset = 12, json = null, bin = null;
-  while (offset < totalLen) {
-    const len = dv.getUint32(offset, true);
-    const type = dv.getUint32(offset + 4, true);
-    const data = buf.subarray(offset + 8, offset + 8 + len);
-    if (type === 0x4e4f534a) json = JSON.parse(data.toString("utf8"));
-    else if (type === 0x004e4942) bin = Buffer.from(data);
-    offset += 8 + len;
-  }
-  return { json, bin };
-}
-
-function readAccessor(json, bin, idx) {
-  const acc = json.accessors[idx];
-  const bv = json.bufferViews[acc.bufferView];
-  const byteOffset = (bv.byteOffset || 0) + (acc.byteOffset || 0);
-  const comps = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 }[acc.type];
-  const Typed = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array }[acc.componentType];
-  const out = new Typed(acc.count * comps);
-  const bpe = Typed.BYTES_PER_ELEMENT;
-  const stride = bv.byteStride || 0;
-  if (!stride || stride === comps * bpe) {
-    out.set(new Typed(bin.buffer, bin.byteOffset + byteOffset, acc.count * comps));
-  } else {
-    const dv = new DataView(bin.buffer, bin.byteOffset);
-    for (let i = 0; i < acc.count; i++) {
-      for (let c = 0; c < comps; c++) {
-        const off = byteOffset + i * stride + c * bpe;
-        out[i * comps + c] = acc.componentType === 5126 ? dv.getFloat32(off, true)
-          : acc.componentType === 5123 ? dv.getUint16(off, true)
-          : acc.componentType === 5121 ? dv.getUint8(off)
-          : dv.getUint32(off, true);
-      }
-    }
-  }
-  return { acc, comps, data: out };
-}
-
-function buildNodeRigFromGLB(glbPath, metaPath = null) {
-  const { json, bin } = parseGLB(glbPath);
-  const meta = metaPath ? JSON.parse(fs.readFileSync(metaPath, "utf8")) : null;
-  const skinJointIndices = new Set((json.skins || []).flatMap((s) => s.joints));
-
-  const nodes = json.nodes.map((n, i) => {
-    let obj;
-    if (n.mesh !== undefined && n.skin !== undefined) {
-      const meshDef = json.meshes[n.mesh];
-      const p = meshDef.primitives[0];
-      const geom = new THREE.BufferGeometry();
-      const pos = readAccessor(json, bin, p.attributes.POSITION);
-      geom.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pos.data), 3));
-      if (p.attributes.JOINTS_0 !== undefined) {
-        const j = readAccessor(json, bin, p.attributes.JOINTS_0);
-        geom.setAttribute("skinIndex", new THREE.BufferAttribute(new Uint16Array(j.data), 4));
-      }
-      if (p.attributes.WEIGHTS_0 !== undefined) {
-        const w = readAccessor(json, bin, p.attributes.WEIGHTS_0);
-        geom.setAttribute("skinWeight", new THREE.BufferAttribute(new Float32Array(w.data), 4));
-      }
-      if (p.indices !== undefined) {
-        const ind = readAccessor(json, bin, p.indices);
-        geom.setIndex(new THREE.BufferAttribute(ind.data, 1));
-      }
-      obj = new THREE.SkinnedMesh(geom, new THREE.MeshBasicMaterial());
-    } else if (skinJointIndices.has(i)) {
-      obj = new THREE.Bone();
-    } else {
-      obj = new THREE.Object3D();
-    }
-
-    if (meta) {
-      obj.name = `n${i}`;
-      obj.userData.slName = meta.nodes[i]?.name ?? n.name ?? `node_${i}`;
-      obj.userData.slPath = meta.nodes[i]?.path ?? "";
-    } else {
-      // Match Three.js GLTFLoader behavior: sanitize `:` (e.g. `mixamorig:Hips` -> `mixamorigHips`)
-      obj.name = THREE.PropertyBinding.sanitizeNodeName(n.name ?? `node_${i}`);
-    }
-    if (n.matrix) new THREE.Matrix4().fromArray(n.matrix).decompose(obj.position, obj.quaternion, obj.scale);
-    else {
-      if (n.translation) obj.position.fromArray(n.translation);
-      if (n.rotation) obj.quaternion.fromArray(n.rotation);
-      if (n.scale) obj.scale.fromArray(n.scale);
-    }
-    return obj;
-  });
-
-  const hasParent = new Set();
-  json.nodes.forEach((n, i) => (n.children || []).forEach((c) => { nodes[i].add(nodes[c]); hasParent.add(c); }));
-  const root = new THREE.Group();
-  root.name = path.basename(glbPath);
-  const sceneDef = json.scenes?.[json.scene ?? 0];
-  const rootIndices = sceneDef?.nodes ?? nodes.map((_, i) => i).filter((i) => !hasParent.has(i));
-  rootIndices.forEach((r) => root.add(nodes[r]));
-  root.updateMatrixWorld(true);
-
-  json.nodes.forEach((n, i) => {
-    if (n.mesh !== undefined && n.skin !== undefined) {
-      const skDef = json.skins[n.skin];
-      const bones = skDef.joints.map((ji) => nodes[ji]);
-      let ibms = [];
-      if (skDef.inverseBindMatrices !== undefined) {
-        const raw = readAccessor(json, bin, skDef.inverseBindMatrices).data;
-        for (let b = 0; b < bones.length; b++) ibms.push(new THREE.Matrix4().fromArray(raw, b * 16));
-      }
-      nodes[i].bind(new THREE.Skeleton(bones, ibms), nodes[i].matrixWorld);
-    }
-  });
-
-  const byPath = new Map();
-  if (meta) meta.nodes.forEach((n, i) => { if (nodes[i]) byPath.set(n.path, nodes[i]); });
-  return { root, nodes, byPath, json, bin };
-}
 
 function loadSlanimNode(slanimPath, byPath) {
   const buf = fs.readFileSync(slanimPath);
@@ -264,10 +146,24 @@ function evaluatePresetOnClip(retargeter, srcClip, { evalSamples = 12, useIK = t
   const srcPelvisY = [], tgtPelvisY = [];
   const srcRootZ = [], tgtRootZ = [];
 
-  const palmOf = (handObj, lm, side) => {
+  const sCanon = retargeter.sourceFrame.toCanonicalQuat;
+  const tCanon = retargeter.targetFrame.toCanonicalQuat;
+  const srcInvRoot = new THREE.Matrix4().copy(retargeter.sourceRig.root.matrixWorld).invert();
+  const tgtInvRoot = new THREE.Matrix4().copy(retargeter.targetRig.root.matrixWorld).invert();
+  const srcRootQInv = retargeter.sourceRig.root.getWorldQuaternion(new THREE.Quaternion()).invert();
+  const tgtRootQInv = retargeter.targetRig.root.getWorldQuaternion(new THREE.Quaternion()).invert();
+
+  const wpSrcCanon = (o) => wp(o).applyMatrix4(srcInvRoot).applyQuaternion(sCanon);
+  const wpTgtCanon = (o) => wp(o).applyMatrix4(tgtInvRoot).applyQuaternion(tCanon);
+  const dirSrc = (a, b) => wpSrcCanon(b).sub(wpSrcCanon(a)).normalize();
+  const dirTgt = (a, b) => wpTgtCanon(b).sub(wpTgtCanon(a)).normalize();
+  const wqSrcCanon = (o) => o.getWorldQuaternion(new THREE.Quaternion()).premultiply(srcRootQInv).premultiply(sCanon).normalize();
+  const wqTgtCanon = (o) => o.getWorldQuaternion(new THREE.Quaternion()).premultiply(tgtRootQInv).premultiply(tCanon).normalize();
+
+  const palmOf = (handObj, lm, side, dirFn, wpFn) => {
     if (!handObj || !lm?.middle || !lm?.index || !lm?.pinky) return null;
-    const fwd = dirOf(handObj, lm.middle);
-    const rad = wp(lm.index).sub(wp(lm.pinky)).normalize();
+    const fwd = dirFn(handObj, lm.middle);
+    const rad = wpFn(lm.index).sub(wpFn(lm.pinky)).normalize();
     return side === "left" ? new THREE.Vector3().crossVectors(fwd, rad).normalize() : new THREE.Vector3().crossVectors(rad, fwd).normalize();
   };
 
@@ -277,6 +173,10 @@ function evaluatePresetOnClip(retargeter, srcClip, { evalSamples = 12, useIK = t
     tgtMixer.setTime(t);
     retargeter.sourceRig.root.updateMatrixWorld(true);
     retargeter.targetRig.root.updateMatrixWorld(true);
+    srcInvRoot.copy(retargeter.sourceRig.root.matrixWorld).invert();
+    tgtInvRoot.copy(retargeter.targetRig.root.matrixWorld).invert();
+    srcRootQInv.copy(retargeter.sourceRig.root.getWorldQuaternion(new THREE.Quaternion())).invert();
+    tgtRootQInv.copy(retargeter.targetRig.root.getWorldQuaternion(new THREE.Quaternion())).invert();
 
     // Check NaN & segment length preservation
     allSegs.forEach(([a, b], idx) => {
@@ -288,8 +188,8 @@ function evaluatePresetOnClip(retargeter, srcClip, { evalSamples = 12, useIK = t
     });
 
     // Pelvis height & root Z trajectories (delta from rest, normalized to source scale for mm error)
-    const sp = wp(retargeter.mapping.sourceRoles.hips);
-    const tp = wp(retargeter.mapping.targetRoles.hips);
+    const sp = wpSrcCanon(retargeter.mapping.sourceRoles.hips);
+    const tp = wpTgtCanon(retargeter.mapping.targetRoles.hips);
     srcPelvisY.push(sp.y - retargeter.calibration.srcRestPelvisCanon.y);
     tgtPelvisY.push((tp.y - retargeter.calibration.tgtRestPelvisCanon.y) / retargeter.calibration.legScale);
     srcRootZ.push(sp.z - retargeter.calibration.srcRestPelvisCanon.z);
@@ -297,8 +197,8 @@ function evaluatePresetOnClip(retargeter, srcClip, { evalSamples = 12, useIK = t
 
     // Arm segment direction errors
     for (const [a, b] of ARM_SEGMENTS) {
-      const sD = dirOf(retargeter.mapping.sourceRoles[a], retargeter.mapping.sourceRoles[b]);
-      const tD = dirOf(retargeter.mapping.targetRoles[a], retargeter.mapping.targetRoles[b]);
+      const sD = dirSrc(retargeter.mapping.sourceRoles[a], retargeter.mapping.sourceRoles[b]);
+      const tD = dirTgt(retargeter.mapping.targetRoles[a], retargeter.mapping.targetRoles[b]);
       const e = angDeg(sD, tD);
       armSqSum += e * e; armCnt++;
       if (e > armMax) armMax = e;
@@ -309,8 +209,8 @@ function evaluatePresetOnClip(retargeter, srcClip, { evalSamples = 12, useIK = t
       const sA = retargeter.mapping.sourceRoles[a], sB = retargeter.mapping.sourceRoles[b];
       const tA = retargeter.mapping.targetRoles[a], tB = retargeter.mapping.targetRoles[b];
       if (!sA || !sB || !tA || !tB) continue;
-      const sD = dirOf(sA, sB);
-      const tD = dirOf(tA, tB);
+      const sD = dirSrc(sA, sB);
+      const tD = dirTgt(tA, tB);
       const e = angDeg(sD, tD);
       legSqSum += e * e; legCnt++;
       if (e > legMax) legMax = e;
@@ -321,8 +221,8 @@ function evaluatePresetOnClip(retargeter, srcClip, { evalSamples = 12, useIK = t
       const sObj = retargeter.mapping.sourceRoles[role];
       const tObj = retargeter.mapping.targetRoles[role];
       if (!sObj || !tObj) continue;
-      const sDelta = sObj.getWorldQuaternion(new THREE.Quaternion()).multiply(retargeter.calibration.srcCalibCanonQ[role].clone().invert());
-      const tDelta = tObj.getWorldQuaternion(new THREE.Quaternion()).multiply(retargeter.calibration.tgtCalibCanonQ[role].clone().invert());
+      const sDelta = wqSrcCanon(sObj).multiply(retargeter.calibration.srcCalibCanonQ[role].clone().invert());
+      const tDelta = wqTgtCanon(tObj).multiply(retargeter.calibration.tgtCalibCanonQ[role].clone().invert());
       const e = quatAngDeg(sDelta, tDelta);
       upperBodyRotSqSum += e * e; upperBodyRotCnt++;
       if (role === "hips" || role === "upperChest" || role === "head") {
@@ -332,10 +232,10 @@ function evaluatePresetOnClip(retargeter, srcClip, { evalSamples = 12, useIK = t
 
     // Bend angles (elbows & knees) + reversed hinge check + hand palm normal + wrist twist
     for (const side of ["left", "right"]) {
-      const sUA = dirOf(retargeter.mapping.sourceRoles[`${side}UpperArm`], retargeter.mapping.sourceRoles[`${side}LowerArm`]);
-      const sLA = dirOf(retargeter.mapping.sourceRoles[`${side}LowerArm`], retargeter.mapping.sourceRoles[`${side}Hand`]);
-      const tUA = dirOf(retargeter.mapping.targetRoles[`${side}UpperArm`], retargeter.mapping.targetRoles[`${side}LowerArm`]);
-      const tLA = dirOf(retargeter.mapping.targetRoles[`${side}LowerArm`], retargeter.mapping.targetRoles[`${side}Hand`]);
+      const sUA = dirSrc(retargeter.mapping.sourceRoles[`${side}UpperArm`], retargeter.mapping.sourceRoles[`${side}LowerArm`]);
+      const sLA = dirSrc(retargeter.mapping.sourceRoles[`${side}LowerArm`], retargeter.mapping.sourceRoles[`${side}Hand`]);
+      const tUA = dirTgt(retargeter.mapping.targetRoles[`${side}UpperArm`], retargeter.mapping.targetRoles[`${side}LowerArm`]);
+      const tLA = dirTgt(retargeter.mapping.targetRoles[`${side}LowerArm`], retargeter.mapping.targetRoles[`${side}Hand`]);
       const sEB = angDeg(sUA, sLA), tEB = angDeg(tUA, tLA);
       elbowAbsSum += Math.abs(sEB - tEB); elbowCnt++;
       if (sEB > 25 && tEB > 25) {
@@ -344,10 +244,10 @@ function evaluatePresetOnClip(retargeter, srcClip, { evalSamples = 12, useIK = t
         if (sh.dot(th) < -0.1) reversedElbows++;
       }
 
-      const sUL = dirOf(retargeter.mapping.sourceRoles[`${side}UpperLeg`], retargeter.mapping.sourceRoles[`${side}LowerLeg`]);
-      const sLL = dirOf(retargeter.mapping.sourceRoles[`${side}LowerLeg`], retargeter.mapping.sourceRoles[`${side}Foot`]);
-      const tUL = dirOf(retargeter.mapping.targetRoles[`${side}UpperLeg`], retargeter.mapping.targetRoles[`${side}LowerLeg`]);
-      const tLL = dirOf(retargeter.mapping.targetRoles[`${side}LowerLeg`], retargeter.mapping.targetRoles[`${side}Foot`]);
+      const sUL = dirSrc(retargeter.mapping.sourceRoles[`${side}UpperLeg`], retargeter.mapping.sourceRoles[`${side}LowerLeg`]);
+      const sLL = dirSrc(retargeter.mapping.sourceRoles[`${side}LowerLeg`], retargeter.mapping.sourceRoles[`${side}Foot`]);
+      const tUL = dirTgt(retargeter.mapping.targetRoles[`${side}UpperLeg`], retargeter.mapping.targetRoles[`${side}LowerLeg`]);
+      const tLL = dirTgt(retargeter.mapping.targetRoles[`${side}LowerLeg`], retargeter.mapping.targetRoles[`${side}Foot`]);
       const sKB = angDeg(sUL, sLL), tKB = angDeg(tUL, tLL);
       kneeAbsSum += Math.abs(sKB - tKB); kneeCnt++;
       if (sKB > 20 && tKB > 20) {
@@ -356,8 +256,8 @@ function evaluatePresetOnClip(retargeter, srcClip, { evalSamples = 12, useIK = t
         if (sh.dot(th) < -0.1) reversedKnees++;
       }
 
-      const sPalm = palmOf(retargeter.mapping.sourceRoles[`${side}Hand`], retargeter.mapping.sourceHandLandmarks[side], side);
-      const tPalm = palmOf(retargeter.mapping.targetRoles[`${side}Hand`], retargeter.mapping.targetHandLandmarks[side], side);
+      const sPalm = palmOf(retargeter.mapping.sourceRoles[`${side}Hand`], retargeter.mapping.sourceHandLandmarks[side], side, dirSrc, wpSrcCanon);
+      const tPalm = palmOf(retargeter.mapping.targetRoles[`${side}Hand`], retargeter.mapping.targetHandLandmarks[side], side, dirTgt, wpTgtCanon);
       if (sPalm && tPalm) {
         const pe = angDeg(sPalm, tPalm);
         palmSqSum += pe * pe; palmCnt++;

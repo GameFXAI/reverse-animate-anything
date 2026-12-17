@@ -107,6 +107,68 @@ export class HumanoidRetargeter {
     this.targetFootRestY = this.targetFrame.footRestHeight + this.targetGroundY;
     this.targetToeSoleClearance = Math.max(0.004, this.targetToeRestY - toeSoleY);
     this.targetFootSoleClearance = Math.max(0.01, this.targetFootRestY - footSoleY);
+
+    this._assertFiniteCalibration();
+  }
+
+  _assertFiniteCalibration() {
+    for (const rig of [this.sourceRig, this.targetRig]) {
+      if ((rig.skinStats?.nonFiniteVertices || 0) > 0) {
+        throw new Error(
+          `[${rig.label}] Non-finite mesh vertex/weight data detected (${rig.skinStats.nonFiniteVertices} vertices); check GLB decompression and attribute quantization.`,
+        );
+      }
+    }
+
+    const scalars = [
+      ["sourceFrame.groundY", this.sourceFrame.groundY],
+      ["sourceFrame.pelvisHeight", this.sourceFrame.pelvisHeight],
+      ["sourceFrame.footRestHeight", this.sourceFrame.footRestHeight],
+      ["sourceFrame.toeRestHeight", this.sourceFrame.toeRestHeight],
+      ["sourceFrame.legLength", this.sourceFrame.legLength],
+      ["targetFrame.groundY", this.targetFrame.groundY],
+      ["targetFrame.pelvisHeight", this.targetFrame.pelvisHeight],
+      ["targetFrame.footRestHeight", this.targetFrame.footRestHeight],
+      ["targetFrame.toeRestHeight", this.targetFrame.toeRestHeight],
+      ["targetFrame.legLength", this.targetFrame.legLength],
+      ["calibration.legScale", this.calibration.legScale],
+      ["calibration.heightScale", this.calibration.heightScale],
+      ["targetGroundY", this.targetGroundY],
+      ["targetToeSoleClearance", this.targetToeSoleClearance],
+      ["targetFootSoleClearance", this.targetFootSoleClearance],
+    ];
+    for (const [name, val] of scalars) {
+      if (!Number.isFinite(val)) {
+        throw new Error(`HumanoidRetargeter calibration produced non-finite ${name} (${val})`);
+      }
+    }
+    if (this.sourceFrame.legLength <= 0 || this.targetFrame.legLength <= 0 || this.calibration.legScale <= 0 || this.calibration.heightScale <= 0) {
+      throw new Error(
+        `HumanoidRetargeter calibration produced non-positive scale/length (srcLeg=${this.sourceFrame.legLength}, tgtLeg=${this.targetFrame.legLength}, heightScale=${this.calibration.heightScale})`,
+      );
+    }
+
+    for (const [label, v] of [
+      ["calibration.srcRestPelvisCanon", this.calibration.srcRestPelvisCanon],
+      ["calibration.tgtRestPelvisCanon", this.calibration.tgtRestPelvisCanon],
+    ]) {
+      if (!v || !Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(v.z)) {
+        throw new Error(`HumanoidRetargeter calibration produced non-finite vector ${label}`);
+      }
+    }
+
+    for (const [mapName, map] of [
+      ["srcCalibCanonQ", this.calibration.srcCalibCanonQ],
+      ["tgtCalibCanonQ", this.calibration.tgtCalibCanonQ],
+      ["twistCalibCanonQ", this.calibration.twistCalibCanonQ],
+      ["interpCalibCanonQ", this.calibration.interpCalibCanonQ],
+    ]) {
+      for (const [k, q] of Object.entries(map || {})) {
+        if (!q || !Number.isFinite(q.x) || !Number.isFinite(q.y) || !Number.isFinite(q.z) || !Number.isFinite(q.w)) {
+          throw new Error(`HumanoidRetargeter calibration produced non-finite quaternion ${mapName}.${k}`);
+        }
+      }
+    }
   }
 
   recalibrate(newOptions = {}) {
@@ -120,6 +182,7 @@ export class HumanoidRetargeter {
       this.targetFrame,
       this.calibrationOptions,
     );
+    this._assertFiniteCalibration();
     return this.calibration;
   }
 
@@ -354,18 +417,36 @@ export class HumanoidRetargeter {
       Math.abs(srcRightSamples[0].footY - srcRightSamples[frameCount - 1].footY);
     const isCyclic = cyclic ?? (!hasNativeRootMotion && pelEndDiff < 0.02 && footEndDiff < 0.02);
 
-    // Detect foot contact intervals in source space (height tolerance ~2.0% of leg length, e.g. ~1.8 cm on a 0.9 m leg)
-    const srcHeightTol = this.sourceFrame.legLength * 0.02;
+    // Detect foot contact intervals in source space.
+    // If a locomotion clip's lowest stance foot sits slightly above bind-pose ground
+    // (e.g. forefoot-strike run or elevated animation floor, up to 12% of leg length),
+    // reference contact detection against that clip stance floor without tagging airborne clips.
+    const srcToeRestY = this.sourceFrame.groundY + this.sourceFrame.toeRestHeight;
+    const srcFootRestY = this.sourceFrame.groundY + this.sourceFrame.footRestHeight;
+    let srcMinClear = Infinity;
+    let srcMaxClear = -Infinity;
+    for (let i = 0; i < frameCount; i++) {
+      for (const s of [srcLeftSamples[i], srcRightSamples[i]]) {
+        const c = Math.min(s.toeY - srcToeRestY, s.footY - srcFootRestY);
+        if (c < srcMinClear) srcMinClear = c;
+        if (c > srcMaxClear) srcMaxClear = c;
+      }
+    }
+    const srcFloorBaseline = (Number.isFinite(srcMinClear) && srcMinClear > 0 && srcMinClear <= this.sourceFrame.legLength * 0.12)
+      ? srcMinClear
+      : 0;
+    const srcSwingSpan = Number.isFinite(srcMaxClear) && Number.isFinite(srcMinClear) ? srcMaxClear - srcMinClear : 0;
+    const srcHeightTol = this.sourceFrame.legLength * (srcSwingSpan > this.sourceFrame.legLength * 0.05 ? 0.025 : 0.02);
     const leftContacts = detectFootContacts(srcLeftSamples, {
-      toeGroundHeight: this.sourceFrame.groundY + this.sourceFrame.toeRestHeight,
-      footRestHeight: this.sourceFrame.groundY + this.sourceFrame.footRestHeight,
+      toeGroundHeight: srcToeRestY + srcFloorBaseline,
+      footRestHeight: srcFootRestY + srcFloorBaseline,
       heightTol: srcHeightTol,
       cyclic: isCyclic,
       blendFrames: Math.max(1, Math.round(sampleRate / 30)),
     });
     const rightContacts = detectFootContacts(srcRightSamples, {
-      toeGroundHeight: this.sourceFrame.groundY + this.sourceFrame.toeRestHeight,
-      footRestHeight: this.sourceFrame.groundY + this.sourceFrame.footRestHeight,
+      toeGroundHeight: srcToeRestY + srcFloorBaseline,
+      footRestHeight: srcFootRestY + srcFloorBaseline,
       heightTol: srcHeightTol,
       cyclic: isCyclic,
       blendFrames: Math.max(1, Math.round(sampleRate / 30)),
@@ -407,6 +488,82 @@ export class HumanoidRetargeter {
         tgtToePosPreIK[side].push(
           to ? boneRigLocalPos(to, this.targetRig.root).applyQuaternion(tCanon) : tgtFootPosPreIK[side][i].clone(),
         );
+      }
+    }
+
+    const medianOf = (arr) => {
+      if (!arr.length) return 0;
+      const s = [...arr].sort((a, b) => a - b);
+      const mid = Math.floor(s.length / 2);
+      return s.length % 2 ? s[mid] : 0.5 * (s[mid - 1] + s[mid]);
+    };
+
+    // Pass 2a.5: Stance ground-float correction on target pelvis Y (when groundClamp is enabled).
+    // Pelvis-height scaling with large leg-length ratios or deep-stance runs can leave the target's
+    // stance feet systematically floating above groundY, beyond 2-bone leg IK reach. Lower the pelvis
+    // cleanly by the clip's systematic stance bias (preserving flight arcs with zero takeoff/landing pop)
+    // plus a lightly smoothed per-frame residual during detected stance contacts.
+    let pelvisFloorShiftY = 0;
+    if (groundClamp) {
+      const hipsBone = this.mapping.targetRoles.hips;
+      this.targetRig.root.updateMatrixWorld(true);
+      hipsBone.parent.updateWorldMatrix(true, false);
+      const pOriginWorld = this.targetRig.root.localToWorld(new THREE.Vector3(0, 0, 0).applyQuaternion(tFromCanon));
+      const pUpWorld = this.targetRig.root.localToWorld(new THREE.Vector3(0, 1, 0).applyQuaternion(tFromCanon));
+      const hipsLocalUp = hipsBone.parent.worldToLocal(pUpWorld).sub(hipsBone.parent.worldToLocal(pOriginWorld));
+
+      const soleElevPreIK = (side, i) => Math.min(
+        tgtFootPosPreIK[side][i].y - this.targetFootSoleClearance,
+        tgtToePosPreIK[side][i].y - this.targetToeSoleClearance,
+      ) - this.targetGroundY;
+
+      const stanceElevs = [];
+      for (let i = 0; i < frameCount; i++) {
+        const lc = leftContacts.rawContact[i];
+        const rc = rightContacts.rawContact[i];
+        if (!lc && !rc) continue;
+        const e = lc && rc
+          ? Math.min(soleElevPreIK("left", i), soleElevPreIK("right", i))
+          : lc ? soleElevPreIK("left", i) : soleElevPreIK("right", i);
+        stanceElevs.push(e);
+      }
+
+      const medStanceElev = medianOf(stanceElevs);
+      if (medStanceElev > 1e-4) {
+        pelvisFloorShiftY = medStanceElev;
+      }
+
+      const rawDrop = new Float32Array(frameCount);
+      for (let i = 0; i < frameCount; i++) {
+        const wL = leftContacts.weights[i];
+        const wR = rightContacts.weights[i];
+        const w = Math.max(wL, wR);
+        if (w <= 1e-4) continue;
+        const e = wL > 1e-4 && wR > 1e-4
+          ? Math.min(soleElevPreIK("left", i), soleElevPreIK("right", i))
+          : wL > 1e-4 ? soleElevPreIK("left", i) : soleElevPreIK("right", i);
+        const rem = e - pelvisFloorShiftY;
+        if (rem > 1e-4) rawDrop[i] = rem * w;
+      }
+
+      const smoothDrop = new Float32Array(frameCount);
+      for (let i = 0; i < frameCount; i++) {
+        const prev = isCyclic ? (i - 1 + frameCount) % frameCount : Math.max(0, i - 1);
+        const next = isCyclic ? (i + 1) % frameCount : Math.min(frameCount - 1, i + 1);
+        smoothDrop[i] = 0.25 * rawDrop[prev] + 0.5 * rawDrop[i] + 0.25 * rawDrop[next];
+      }
+
+      for (let i = 0; i < frameCount; i++) {
+        const minSoleAfterBias = Math.min(soleElevPreIK("left", i), soleElevPreIK("right", i)) - pelvisFloorShiftY;
+        const residual = Math.min(smoothDrop[i], Math.max(0, minSoleAfterBias));
+        const dropY = pelvisFloorShiftY + residual;
+        if (dropY > 1e-5) {
+          fkHipsPos[i].addScaledVector(hipsLocalUp, -dropY);
+          tgtFootPosPreIK.left[i].y -= dropY;
+          tgtFootPosPreIK.right[i].y -= dropY;
+          tgtToePosPreIK.left[i].y -= dropY;
+          tgtToePosPreIK.right[i].y -= dropY;
+        }
       }
     }
 
@@ -484,8 +641,12 @@ export class HumanoidRetargeter {
 
     // Metrics for acceptance diagnostics
     let maxGroundPenetration = 0;
+    let maxGroundFloat = 0;
+    let maxStanceFloat = 0;
     let maxFootSlideLeft = 0;
     let maxFootSlideRight = 0;
+    const frameLowestSoleElevs = [];
+    const stanceFloatElevs = [];
     const postFootCanon = { left: [], right: [] };
     const postToeCanon = { left: [], right: [] };
 
@@ -514,7 +675,9 @@ export class HumanoidRetargeter {
         }
       }
 
-      // Measure post-IK foot/toe positions for diagnostics
+      // Measure post-IK foot/toe positions for diagnostics (ground penetration & float)
+      let frameMinSoleElev = Infinity;
+      const frameSideSoleElev = {};
       for (const side of ["left", "right"]) {
         const ft = this.mapping.targetRoles[`${side}Foot`];
         const to = this.mapping.targetRoles[`${side}Toes`];
@@ -527,16 +690,30 @@ export class HumanoidRetargeter {
           ftP.y - this.targetFootSoleClearance,
           toP.y - this.targetToeSoleClearance,
         );
+        const soleElev = soleY - this.targetGroundY;
+        frameSideSoleElev[side] = soleElev;
+        if (soleElev < frameMinSoleElev) frameMinSoleElev = soleElev;
         if (soleY < this.targetGroundY) {
           maxGroundPenetration = Math.max(maxGroundPenetration, this.targetGroundY - soleY);
         }
+      }
+      frameLowestSoleElevs.push(frameMinSoleElev);
+      if (frameMinSoleElev > maxGroundFloat) maxGroundFloat = frameMinSoleElev;
+      const lc = leftContacts.rawContact[i];
+      const rc = rightContacts.rawContact[i];
+      if (lc || rc) {
+        const stanceElev = lc && rc
+          ? Math.min(frameSideSoleElev.left, frameSideSoleElev.right)
+          : lc ? frameSideSoleElev.left : frameSideSoleElev.right;
+        stanceFloatElevs.push(Math.max(0, stanceElev));
+        if (stanceElev > maxStanceFloat) maxStanceFloat = stanceElev;
       }
 
       bakedHipsPos.push(this.mapping.targetRoles.hips.position.clone());
       for (const b of trackedBones) bakedQuats.get(b).push(b.quaternion.clone().normalize());
     }
 
-    // Measure moving-mode foot slide during stance intervals
+    // Measure moving-mode foot slide during stance intervals (in-place treadmill intentionally sweeps feet backward)
     const measureSlide = (pts, contacts) => {
       let maxSlide = 0;
       for (const span of contacts.intervals) {
@@ -549,8 +726,8 @@ export class HumanoidRetargeter {
       }
       return maxSlide;
     };
-    maxFootSlideLeft = measureSlide(postFootCanon.left, leftContacts);
-    maxFootSlideRight = measureSlide(postFootCanon.right, rightContacts);
+    maxFootSlideLeft = inPlace ? 0 : measureSlide(postFootCanon.left, leftContacts);
+    maxFootSlideRight = inPlace ? 0 : measureSlide(postFootCanon.right, rightContacts);
 
     // Enforce exact cyclic loop seam closure (zero pop!) for cyclic clips
     if (isCyclic && frameCount > 1) {
@@ -612,6 +789,15 @@ export class HumanoidRetargeter {
     this.sourceRig.root.updateMatrixWorld(true);
     this.targetRig.root.updateMatrixWorld(true);
 
+    // Assert every baked track contains only finite values so NaN can never pass silently
+    for (const tr of tracks) {
+      for (let i = 0; i < tr.values.length; i++) {
+        if (!Number.isFinite(tr.values[i])) {
+          throw new Error(`bakeClip("${name}") produced non-finite value in track "${tr.name}" at index ${i} (${tr.values[i]})`);
+        }
+      }
+    }
+
     const diagnostics = {
       clipName: name,
       sourceClipName: sourceClip.name,
@@ -632,6 +818,11 @@ export class HumanoidRetargeter {
       leftContacts: leftContacts.intervals,
       rightContacts: rightContacts.intervals,
       maxGroundPenetrationMm: +(maxGroundPenetration * 1000).toFixed(2),
+      maxGroundFloatMm: +(maxGroundFloat * 1000).toFixed(2),
+      medianLowestFootMm: +(medianOf(frameLowestSoleElevs) * 1000).toFixed(2),
+      maxStanceFloatMm: +(maxStanceFloat * 1000).toFixed(2),
+      medianStanceFloatMm: +(medianOf(stanceFloatElevs) * 1000).toFixed(2),
+      pelvisFloorShiftMm: +(pelvisFloorShiftY * 1000).toFixed(2),
       maxFootSlideLeftMm: +(maxFootSlideLeft * 1000).toFixed(2),
       maxFootSlideRightMm: +(maxFootSlideRight * 1000).toFixed(2),
       loopSeamMaxAngleDeg: +loopSeamMaxAngleDeg.toFixed(4),
